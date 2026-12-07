@@ -56,12 +56,12 @@ where
 
     loop {
         match xml_reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"master" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "master" => {
                 // Master id is an attribute: <master id="113">
                 let mut master_id: u64 = 0;
                 for attr in e.attributes() {
                     let attr = attr?;
-                    if attr.key.as_ref() == b"id" {
+                    if attr.key.as_ref() == "id" {
                         let val = unescape_attr(&attr)?;
                         master_id = val.parse().unwrap_or(0);
                     }
@@ -119,14 +119,14 @@ fn parse_master_body<R: BufRead>(
                 current_text.clear();
 
                 match name.as_ref() {
-                    b"artists" => in_artists = true,
-                    b"artist" if in_artists => {
+                    "artists" => in_artists = true,
+                    "artist" if in_artists => {
                         in_artist = true;
                         current_artist = MasterArtist::default();
                     }
-                    b"genres" => in_genres = true,
-                    b"styles" => in_styles = true,
-                    b"videos" => in_videos = true,
+                    "genres" => in_genres = true,
+                    "styles" => in_styles = true,
+                    "videos" => in_videos = true,
                     _ => {}
                 }
             }
@@ -137,40 +137,40 @@ fn parse_master_body<R: BufRead>(
                 current_text.push_str(&resolve_general_ref(e)?);
             }
             Ok(Event::CData(ref e)) => {
-                current_text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_text.push_str(e);
             }
             Ok(Event::End(ref e)) => {
                 let name = e.name();
 
                 match name.as_ref() {
-                    b"master" => {
+                    "master" => {
                         buf.clear();
                         return Ok(master);
                     }
-                    b"artists" => in_artists = false,
-                    b"artist" if in_artists => {
+                    "artists" => in_artists = false,
+                    "artist" if in_artists => {
                         master.artists.push(current_artist.clone());
                         in_artist = false;
                     }
-                    b"genres" => in_genres = false,
-                    b"styles" => in_styles = false,
-                    b"videos" => in_videos = false,
-                    b"id" if in_artist => {
+                    "genres" => in_genres = false,
+                    "styles" => in_styles = false,
+                    "videos" => in_videos = false,
+                    "id" if in_artist => {
                         current_artist.id = current_text.trim().parse().unwrap_or(0);
                     }
-                    b"name" if in_artist => {
+                    "name" if in_artist => {
                         current_artist.name = current_text.trim().to_string();
                     }
-                    b"title" if !in_genres && !in_styles && !in_videos => {
+                    "title" if !in_genres && !in_styles && !in_videos => {
                         master.title = current_text.trim().to_string();
                     }
-                    b"main_release" => {
+                    "main_release" => {
                         let val: u64 = current_text.trim().parse().unwrap_or(0);
                         if val > 0 {
                             master.main_release_id = Some(val);
                         }
                     }
-                    b"year" if !in_genres && !in_styles && !in_videos => {
+                    "year" if !in_genres && !in_styles && !in_videos => {
                         let val: u16 = current_text.trim().parse().unwrap_or(0);
                         if val > 0 {
                             master.year = Some(val);

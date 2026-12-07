@@ -55,7 +55,7 @@ where
 
     loop {
         match xml_reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"label" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "label" => {
                 let label = parse_label_body(&mut xml_reader, &mut inner_buf)?;
                 callback(label);
                 count += 1;
@@ -97,12 +97,12 @@ fn parse_label_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> Re
                 current_text.clear();
 
                 match name {
-                    b"sublabels" => in_sublabels = true,
-                    b"parentLabel" => {
+                    "sublabels" => in_sublabels = true,
+                    "parentLabel" => {
                         in_parent_label = true;
                         for attr in e.attributes() {
                             let attr = attr?;
-                            if attr.key.as_ref() == b"id" {
+                            if attr.key.as_ref() == "id" {
                                 let val = unescape_attr(&attr)?;
                                 label.parent_id = Some(val.parse().unwrap_or(0));
                             }
@@ -118,32 +118,32 @@ fn parse_label_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> Re
                 current_text.push_str(&resolve_general_ref(e)?);
             }
             Ok(Event::CData(ref e)) => {
-                current_text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_text.push_str(e);
             }
             Ok(Event::End(ref e)) => {
                 let qname = e.name();
                 let name = qname.as_ref();
 
                 match name {
-                    b"label" if !in_sublabels => {
+                    "label" if !in_sublabels => {
                         buf.clear();
                         return Ok(label);
                     }
-                    b"label" if in_sublabels => {
+                    "label" if in_sublabels => {
                         // closing a <label> inside <sublabels> — ignore
                     }
-                    b"sublabels" => in_sublabels = false,
-                    b"id" => {
+                    "sublabels" => in_sublabels = false,
+                    "id" => {
                         if !in_sublabels {
                             label.id = current_text.trim().parse().unwrap_or(0);
                         }
                     }
-                    b"name" => {
+                    "name" => {
                         if !in_sublabels && !in_parent_label {
                             label.name = current_text.trim().to_string();
                         }
                     }
-                    b"parentLabel" => {
+                    "parentLabel" => {
                         label.parent_name = current_text.trim().to_string();
                         in_parent_label = false;
                     }
