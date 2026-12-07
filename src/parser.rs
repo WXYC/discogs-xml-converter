@@ -21,14 +21,19 @@ use crate::model::*;
 /// to a string and then resolved the five predefined XML entities). The reader
 /// no longer unescapes `Text` events, and `BytesText::decode()` only decodes
 /// bytes -> `str` (it does *not* resolve entities, nor does it normalize EOLs).
-/// We therefore reproduce the exact prior behavior here: decode, then run the
-/// free `quick_xml::escape::unescape()` (which resolves the predefined entities
-/// via `resolve_predefined_entity`, identical to the resolver the old
-/// `unescape()` used). We deliberately avoid `xml10_content()`/`xml_content()`,
-/// which would add XML EOL normalization that the old `unescape()` never did.
+/// We therefore reproduce the exact prior behavior here: take the decoded text,
+/// then run the free `quick_xml::escape::unescape()` (which resolves the
+/// predefined entities via `resolve_predefined_entity`, identical to the
+/// resolver the old `unescape()` used). We deliberately avoid
+/// `xml10_content()`/`xml_content()`, which would add XML EOL normalization
+/// that the old `unescape()` never did.
+///
+/// Since quick-xml 0.42 events store already-validated UTF-8 (`Deref<Target =
+/// str>`) and `BytesText::decode()` is gone; the reader itself rejects invalid
+/// UTF-8 with `Error::Encoding`, which is what `decode()` used to do here.
 pub(crate) fn unescape_text(e: &quick_xml::events::BytesText<'_>) -> Result<String> {
-    let decoded = e.decode()?;
-    Ok(quick_xml::escape::unescape(&decoded)?.into_owned())
+    let decoded: &str = e;
+    Ok(quick_xml::escape::unescape(decoded)?.into_owned())
 }
 
 /// Resolve an `Event::GeneralRef` (entity or character reference) to its text.
@@ -44,7 +49,7 @@ pub(crate) fn unescape_text(e: &quick_xml::events::BytesText<'_>) -> Result<Stri
 /// primitive, which resolves both predefined named entities and numeric
 /// character references exactly as the old `unescape()` resolver did.
 pub(crate) fn resolve_general_ref(e: &quick_xml::events::BytesRef<'_>) -> Result<String> {
-    let name = e.decode()?;
+    let name: &str = e;
     Ok(quick_xml::escape::unescape(&format!("&{name};"))?.into_owned())
 }
 
@@ -57,11 +62,11 @@ pub(crate) fn resolve_general_ref(e: &quick_xml::events::BytesRef<'_>) -> Result
 /// `unescape_value()` did *not* do that -- it only decoded UTF-8 and resolved
 /// the predefined entities. Adopting normalization would silently alter Discogs
 /// attribute values (`name`, `catno`, `uri`, ...) that contain embedded
-/// whitespace. We reproduce the exact prior, non-normalizing behavior: decode
-/// the raw bytes as UTF-8, then `quick_xml::escape::unescape()`.
+/// whitespace. We reproduce the exact prior, non-normalizing behavior: take the
+/// raw value (a UTF-8 `str` since quick-xml 0.42), then
+/// `quick_xml::escape::unescape()`.
 pub(crate) fn unescape_attr(attr: &quick_xml::events::attributes::Attribute<'_>) -> Result<String> {
-    let decoded = std::str::from_utf8(&attr.value)?;
-    Ok(quick_xml::escape::unescape(decoded)?.into_owned())
+    Ok(quick_xml::escape::unescape(&attr.value)?.into_owned())
 }
 
 /// Extract `id` and `status` attributes from a `<release>` start tag.
@@ -71,11 +76,11 @@ fn extract_release_attrs(e: &quick_xml::events::BytesStart<'_>) -> Result<(u64, 
     for attr in e.attributes() {
         let attr = attr?;
         match attr.key.as_ref() {
-            b"id" => {
+            "id" => {
                 let val = unescape_attr(&attr)?;
                 id = val.parse().unwrap_or(0);
             }
-            b"status" => {
+            "status" => {
                 status = unescape_attr(&attr)?;
             }
             _ => {}
@@ -96,7 +101,7 @@ pub fn parse_release_from_bytes(bytes: &[u8]) -> Result<Release> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"release" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "release" => {
                 let (id, status) = extract_release_attrs(e)?;
                 let mut inner_buf = Vec::new();
                 return parse_release_body(&mut reader, id, status, &mut inner_buf);
@@ -159,7 +164,7 @@ where
 
     loop {
         match xml_reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"release" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "release" => {
                 let (id, status) = extract_release_attrs(e)?;
                 let release = parse_release_body(&mut xml_reader, id, status, &mut inner_buf)?;
                 total_seen += 1;
@@ -288,7 +293,7 @@ fn parse_release_body<R: BufRead>(
                 depth += 1;
 
                 match name {
-                    b"artists" => {
+                    "artists" => {
                         if track_depth > 0 {
                             in_track_artists = true;
                         } else if !in_tracklist {
@@ -296,7 +301,7 @@ fn parse_release_body<R: BufRead>(
                             artist_position = 0;
                         }
                     }
-                    b"extraartists" => {
+                    "extraartists" => {
                         if track_depth > 0 {
                             in_track_extraartists = true;
                         } else {
@@ -304,7 +309,7 @@ fn parse_release_body<R: BufRead>(
                             // Don't reset position for extra artists
                         }
                     }
-                    b"artist" => {
+                    "artist" => {
                         if in_track_artists || in_track_extraartists {
                             current_track_artist = TrackArtist::default();
                         } else if in_artists || in_extraartists {
@@ -313,10 +318,10 @@ fn parse_release_body<R: BufRead>(
                             current_artist.position = artist_position;
                         }
                     }
-                    b"tracklist" => {
+                    "tracklist" => {
                         in_tracklist = true;
                     }
-                    b"track" => {
+                    "track" => {
                         // Nested `<track>` (inside `<sub_tracks>`): stash
                         // the outer track on the stack so its accumulated
                         // data isn't clobbered. The inner track parses
@@ -330,26 +335,26 @@ fn parse_release_body<R: BufRead>(
                         }
                         track_depth += 1;
                     }
-                    b"label" => {
+                    "label" => {
                         // Labels are empty elements with attributes
                         let mut label = ReleaseLabel::default();
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"name" => label.name = unescape_attr(&attr)?,
-                                b"catno" => label.catno = unescape_attr(&attr)?,
+                                "name" => label.name = unescape_attr(&attr)?,
+                                "catno" => label.catno = unescape_attr(&attr)?,
                                 _ => {}
                             }
                         }
                         release.labels.push(label);
                     }
-                    b"format" => {
+                    "format" => {
                         let mut format = Format::default();
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"name" => format.name = unescape_attr(&attr)?,
-                                b"qty" => {
+                                "name" => format.name = unescape_attr(&attr)?,
+                                "qty" => {
                                     let val = unescape_attr(&attr)?;
                                     format.qty = val.parse().unwrap_or(1);
                                 }
@@ -361,57 +366,57 @@ fn parse_release_body<R: BufRead>(
                         // to this format. WXYC/discogs-xml-converter#91.
                         in_format = true;
                     }
-                    b"image" => {
+                    "image" => {
                         let mut image = ReleaseImage::default();
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"type" => image.image_type = unescape_attr(&attr)?,
-                                b"width" => {
+                                "type" => image.image_type = unescape_attr(&attr)?,
+                                "width" => {
                                     let val = unescape_attr(&attr)?;
                                     image.width = val.parse().unwrap_or(0);
                                 }
-                                b"height" => {
+                                "height" => {
                                     let val = unescape_attr(&attr)?;
                                     image.height = val.parse().unwrap_or(0);
                                 }
-                                b"uri" => image.uri = unescape_attr(&attr)?,
+                                "uri" => image.uri = unescape_attr(&attr)?,
                                 _ => {}
                             }
                         }
                         release.images.push(image);
                     }
-                    b"genres" => {
+                    "genres" => {
                         in_genres = true;
                     }
-                    b"styles" => {
+                    "styles" => {
                         in_styles = true;
                     }
-                    b"companies" => {
+                    "companies" => {
                         in_companies = true;
                     }
-                    b"company" => {
+                    "company" => {
                         if in_companies {
                             in_company = true;
                             current_company = ReleaseCompany::default();
                         }
                     }
-                    b"videos" => {
+                    "videos" => {
                         in_videos = true;
                     }
-                    b"video" => {
+                    "video" => {
                         if in_videos {
                             in_video = true;
                             current_video = ReleaseVideo::default();
                             for attr in e.attributes() {
                                 let attr = attr?;
                                 match attr.key.as_ref() {
-                                    b"src" => current_video.src = unescape_attr(&attr)?,
-                                    b"duration" => {
+                                    "src" => current_video.src = unescape_attr(&attr)?,
+                                    "duration" => {
                                         let val = unescape_attr(&attr)?;
                                         current_video.duration = val.parse().ok();
                                     }
-                                    b"embed" => {
+                                    "embed" => {
                                         current_video.embed = unescape_attr(&attr)? != "false";
                                     }
                                     _ => {}
@@ -426,19 +431,19 @@ fn parse_release_body<R: BufRead>(
                 let qname = e.name();
                 let name = qname.as_ref();
                 match name {
-                    b"label" => {
+                    "label" => {
                         let mut label = ReleaseLabel::default();
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"name" => label.name = unescape_attr(&attr)?,
-                                b"catno" => label.catno = unescape_attr(&attr)?,
+                                "name" => label.name = unescape_attr(&attr)?,
+                                "catno" => label.catno = unescape_attr(&attr)?,
                                 _ => {}
                             }
                         }
                         release.labels.push(label);
                     }
-                    b"format" => {
+                    "format" => {
                         // Self-closing `<format />`: no children, so
                         // `descriptions` stays empty (from `Format::default`)
                         // and `in_format` is deliberately left alone — the
@@ -448,8 +453,8 @@ fn parse_release_body<R: BufRead>(
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"name" => format.name = unescape_attr(&attr)?,
-                                b"qty" => {
+                                "name" => format.name = unescape_attr(&attr)?,
+                                "qty" => {
                                     let val = unescape_attr(&attr)?;
                                     format.qty = val.parse().unwrap_or(1);
                                 }
@@ -458,38 +463,38 @@ fn parse_release_body<R: BufRead>(
                         }
                         release.formats.push(format);
                     }
-                    b"image" => {
+                    "image" => {
                         let mut image = ReleaseImage::default();
                         for attr in e.attributes() {
                             let attr = attr?;
                             match attr.key.as_ref() {
-                                b"type" => image.image_type = unescape_attr(&attr)?,
-                                b"width" => {
+                                "type" => image.image_type = unescape_attr(&attr)?,
+                                "width" => {
                                     let val = unescape_attr(&attr)?;
                                     image.width = val.parse().unwrap_or(0);
                                 }
-                                b"height" => {
+                                "height" => {
                                     let val = unescape_attr(&attr)?;
                                     image.height = val.parse().unwrap_or(0);
                                 }
-                                b"uri" => image.uri = unescape_attr(&attr)?,
+                                "uri" => image.uri = unescape_attr(&attr)?,
                                 _ => {}
                             }
                         }
                         release.images.push(image);
                     }
-                    b"video" => {
+                    "video" => {
                         if in_videos {
                             let mut video = ReleaseVideo::default();
                             for attr in e.attributes() {
                                 let attr = attr?;
                                 match attr.key.as_ref() {
-                                    b"src" => video.src = unescape_attr(&attr)?,
-                                    b"duration" => {
+                                    "src" => video.src = unescape_attr(&attr)?,
+                                    "duration" => {
                                         let val = unescape_attr(&attr)?;
                                         video.duration = val.parse().ok();
                                     }
-                                    b"embed" => {
+                                    "embed" => {
                                         video.embed = unescape_attr(&attr)? != "false";
                                     }
                                     _ => {}
@@ -508,7 +513,7 @@ fn parse_release_body<R: BufRead>(
                 current_text.push_str(&resolve_general_ref(e)?);
             }
             Ok(Event::CData(ref e)) => {
-                current_text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_text.push_str(e);
             }
             Ok(Event::End(ref e)) => {
                 let qname = e.name();
@@ -518,25 +523,25 @@ fn parse_release_body<R: BufRead>(
                 depth = depth.saturating_sub(1);
 
                 match name {
-                    b"release" => {
+                    "release" => {
                         buf.clear();
                         return Ok(release);
                     }
-                    b"artists" => {
+                    "artists" => {
                         if track_depth > 0 {
                             in_track_artists = false;
                         } else {
                             in_artists = false;
                         }
                     }
-                    b"extraartists" => {
+                    "extraartists" => {
                         if track_depth > 0 {
                             in_track_extraartists = false;
                         } else {
                             in_extraartists = false;
                         }
                     }
-                    b"artist" => {
+                    "artist" => {
                         // WXYC/discogs-etl#218: track-level <artists> and
                         // <extraartists> were both pushed onto
                         // `current_track.artists`, collapsing main-credit and
@@ -558,7 +563,7 @@ fn parse_release_body<R: BufRead>(
                             current_artist = ReleaseArtist::default();
                         }
                     }
-                    b"track" => {
+                    "track" => {
                         // Emit the row regardless of nesting depth — both
                         // parent and sub-tracks become sibling rows in
                         // `release.tracks`. Restructuring sub-tracks into a
@@ -574,7 +579,7 @@ fn parse_release_body<R: BufRead>(
                         track_depth = track_depth.saturating_sub(1);
                         current_track = sub_tracks_stack.pop().unwrap_or_default();
                     }
-                    b"tracklist" => {
+                    "tracklist" => {
                         in_tracklist = false;
                     }
                     // Text content elements — <title> appears at video,
@@ -586,7 +591,7 @@ fn parse_release_body<R: BufRead>(
                     // HTML-like markup, format descriptions, identifier
                     // descriptions, etc. — from clobbering release.title.
                     // See WXYC/discogs-xml-converter#56.
-                    b"title" => {
+                    "title" => {
                         if in_video {
                             current_video.title = current_text.clone();
                         } else if track_depth > 0 {
@@ -595,24 +600,24 @@ fn parse_release_body<R: BufRead>(
                             release.title = current_text.clone();
                         }
                     }
-                    b"country" => {
+                    "country" => {
                         release.country = current_text.clone();
                     }
-                    b"released" => {
+                    "released" => {
                         release.released = current_text.clone();
                     }
-                    b"notes" => {
+                    "notes" => {
                         release.notes = current_text.clone();
                     }
-                    b"data_quality" => {
+                    "data_quality" => {
                         release.data_quality = current_text.clone();
                     }
-                    b"master_id" => {
+                    "master_id" => {
                         if let Ok(id) = current_text.trim().parse::<u64>() {
                             release.master_id = Some(id);
                         }
                     }
-                    b"id" => {
+                    "id" => {
                         if in_companies && in_company {
                             current_company.company_id = current_text.trim().parse().unwrap_or(0);
                         } else if in_track_artists || in_track_extraartists {
@@ -621,7 +626,7 @@ fn parse_release_body<R: BufRead>(
                             current_artist.artist_id = current_text.trim().parse().unwrap_or(0);
                         }
                     }
-                    b"name" => {
+                    "name" => {
                         if in_companies && in_company {
                             current_company.name = current_text.clone();
                         } else if in_track_artists || in_track_extraartists {
@@ -630,20 +635,20 @@ fn parse_release_body<R: BufRead>(
                             current_artist.name = current_text.clone();
                         }
                     }
-                    b"genre" => {
+                    "genre" => {
                         if in_genres {
                             release.genres.push(current_text.clone());
                         }
                     }
-                    b"genres" => {
+                    "genres" => {
                         in_genres = false;
                     }
-                    b"style" => {
+                    "style" => {
                         if in_styles {
                             release.styles.push(current_text.clone());
                         }
                     }
-                    b"styles" => {
+                    "styles" => {
                         in_styles = false;
                     }
                     // WXYC/discogs-xml-converter#91: `<format>` descriptions
@@ -660,67 +665,67 @@ fn parse_release_body<R: BufRead>(
                     // self-closing `<description />` arrives as
                     // `Event::Empty`, which has no `description` arm, so it
                     // is dropped and its expanded twin must be too.
-                    b"description" => {
+                    "description" => {
                         if in_format && !current_text.is_empty() {
                             if let Some(format) = release.formats.last_mut() {
                                 format.descriptions.push(current_text.clone());
                             }
                         }
                     }
-                    b"format" => {
+                    "format" => {
                         in_format = false;
                     }
-                    b"entity_type_name" => {
+                    "entity_type_name" => {
                         if in_companies && in_company {
                             current_company.entity_type_name = current_text.clone();
                         }
                     }
-                    b"entity_type" => {
+                    "entity_type" => {
                         if in_companies && in_company {
                             current_company.entity_type = current_text.trim().parse().unwrap_or(0);
                         }
                     }
-                    b"company" => {
+                    "company" => {
                         if in_companies {
                             release.companies.push(current_company.clone());
                             current_company = ReleaseCompany::default();
                             in_company = false;
                         }
                     }
-                    b"companies" => {
+                    "companies" => {
                         in_companies = false;
                     }
-                    b"videos" => {
+                    "videos" => {
                         in_videos = false;
                     }
-                    b"video" => {
+                    "video" => {
                         if in_videos {
                             release.videos.push(current_video.clone());
                             current_video = ReleaseVideo::default();
                             in_video = false;
                         }
                     }
-                    b"anv" => {
+                    "anv" => {
                         if in_artists || in_extraartists {
                             current_artist.anv = current_text.clone();
                         }
                     }
-                    b"join" => {
+                    "join" => {
                         if in_artists || in_extraartists {
                             current_artist.join_field = current_text.clone();
                         }
                     }
-                    b"position" => {
+                    "position" => {
                         if track_depth > 0 {
                             current_track.position = current_text.clone();
                         }
                     }
-                    b"duration" => {
+                    "duration" => {
                         if track_depth > 0 {
                             current_track.duration = current_text.clone();
                         }
                     }
-                    b"role" => {
+                    "role" => {
                         // Capture <role> inside <extraartists> at both scopes.
                         // Main <artists> entries have no <role>. Track-level
                         // extraartists carry it on `current_track_artist`
@@ -991,6 +996,30 @@ mod tests {
         let xml = b"<notrelease></notrelease>";
         let result = parse_release_from_bytes(xml);
         assert!(result.is_err());
+    }
+
+    /// CDATA content is appended verbatim: entity-like sequences inside it are
+    /// not resolved, and it joins surrounding text and entity references.
+    #[test]
+    fn test_cdata_is_appended_verbatim() {
+        let xml = br#"<release id="7" status="Accepted">
+    <title>Edits <![CDATA[A &amp; B <raw>]]> &amp; more</title>
+  </release>"#;
+        let release = parse_release_from_bytes(xml).unwrap();
+        assert_eq!(release.title, "Edits A &amp; B <raw> & more");
+    }
+
+    /// Invalid UTF-8 is a parse error wherever it appears, including CDATA
+    /// (quick-xml >= 0.42 validates UTF-8 when it builds events).
+    #[test]
+    fn test_invalid_utf8_is_an_error() {
+        for xml in [
+            &b"<release id=\"8\" status=\"Accepted\"><title>bad \xff</title></release>"[..],
+            &b"<release id=\"8\" status=\"Accepted\"><title><![CDATA[bad \xff]]></title></release>"
+                [..],
+        ] {
+            assert!(parse_release_from_bytes(xml).is_err());
+        }
     }
 
     /// Regression test: stray text content with the word "title" inside

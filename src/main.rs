@@ -182,7 +182,7 @@ fn find_root_element<R: std::io::BufRead>(mut reader: quick_xml::Reader<R>) -> R
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
-                return Ok(String::from_utf8_lossy(e.name().as_ref()).to_string());
+                return Ok(e.name().as_ref().to_string());
             }
             Ok(Event::Eof) => return Ok("unknown".to_string()),
             Err(e) => return Err(anyhow::anyhow!("XML parse error: {}", e)),

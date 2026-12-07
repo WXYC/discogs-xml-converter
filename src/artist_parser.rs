@@ -54,7 +54,7 @@ where
 
     loop {
         match xml_reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) if e.name().as_ref() == b"artist" => {
+            Ok(Event::Start(ref e)) if e.name().as_ref() == "artist" => {
                 let artist = parse_artist_body(&mut xml_reader, &mut inner_buf)?;
                 callback(artist);
                 count += 1;
@@ -100,16 +100,16 @@ fn parse_artist_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> R
                 current_text.clear();
 
                 match name {
-                    b"namevariations" => in_namevariations = true,
-                    b"aliases" => in_aliases = true,
-                    b"members" => in_members = true,
-                    b"urls" => in_urls = true,
-                    b"name" => {
+                    "namevariations" => in_namevariations = true,
+                    "aliases" => in_aliases = true,
+                    "members" => in_members = true,
+                    "urls" => in_urls = true,
+                    "name" => {
                         if in_aliases || in_members {
                             // Extract id attribute from <name id="...">
                             for attr in e.attributes() {
                                 let attr = attr?;
-                                if attr.key.as_ref() == b"id" {
+                                if attr.key.as_ref() == "id" {
                                     let val = unescape_attr(&attr)?;
                                     current_member_id = val.parse().unwrap_or(0);
                                 }
@@ -126,28 +126,28 @@ fn parse_artist_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> R
                 current_text.push_str(&resolve_general_ref(e)?);
             }
             Ok(Event::CData(ref e)) => {
-                current_text.push_str(&String::from_utf8_lossy(e.as_ref()));
+                current_text.push_str(e);
             }
             Ok(Event::End(ref e)) => {
                 let qname = e.name();
                 let name = qname.as_ref();
 
                 match name {
-                    b"artist" => {
+                    "artist" => {
                         buf.clear();
                         return Ok(artist);
                     }
-                    b"id" => {
+                    "id" => {
                         if !in_namevariations && !in_aliases && !in_members {
                             artist.id = current_text.trim().parse().unwrap_or(0);
                         }
                     }
-                    b"profile" => {
+                    "profile" => {
                         if !in_namevariations && !in_aliases && !in_members {
                             artist.profile = current_text.trim().to_string();
                         }
                     }
-                    b"name" => {
+                    "name" => {
                         let text = current_text.trim().to_string();
                         if !text.is_empty() {
                             if in_namevariations {
@@ -165,7 +165,7 @@ fn parse_artist_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> R
                             }
                         }
                     }
-                    b"url" => {
+                    "url" => {
                         if in_urls {
                             let text = current_text.trim().to_string();
                             if !text.is_empty() {
@@ -173,10 +173,10 @@ fn parse_artist_body<R: BufRead>(reader: &mut Reader<R>, buf: &mut Vec<u8>) -> R
                             }
                         }
                     }
-                    b"namevariations" => in_namevariations = false,
-                    b"aliases" => in_aliases = false,
-                    b"members" => in_members = false,
-                    b"urls" => in_urls = false,
+                    "namevariations" => in_namevariations = false,
+                    "aliases" => in_aliases = false,
+                    "members" => in_members = false,
+                    "urls" => in_urls = false,
                     _ => {}
                 }
 
